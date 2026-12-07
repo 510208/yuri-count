@@ -9,3 +9,5 @@ wheels/
 # Virtual environments
 .venv
 .commitsage/translations.json
+data/checkin.db
+.env
