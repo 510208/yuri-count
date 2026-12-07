@@ -1,4 +1,10 @@
-TOKEN = "YOUR_BOT_TOKEN"
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+TOKEN = os.getenv("BOT_TOKEN")
 
 CHECKIN_CHANNEL_ID = 1575531688170356848
 CHECKIN_MESSAGE = "簽到"
