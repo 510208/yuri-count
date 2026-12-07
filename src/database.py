@@ -1,3 +1,4 @@
+import logging
 import os
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -7,6 +8,8 @@ from zoneinfo import ZoneInfo
 import aiosqlite
 
 import config
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,29 +145,38 @@ def calculate_checkin(
 async def init_db() -> None:
     """初始化 SQLite 資料庫。"""
 
-    os.makedirs(
-        os.path.dirname(config.DATABASE_PATH) or ".",
-        exist_ok=True,
-    )
+    logger.info("正在初始化資料庫：%s", config.DATABASE_PATH)
 
-    async with aiosqlite.connect(config.DATABASE_PATH) as db:
-        await execute(db, "PRAGMA journal_mode=WAL")
-        await execute(db, "PRAGMA busy_timeout=5000")
-
-        await execute(
-            db,
-            """
-            CREATE TABLE IF NOT EXISTS checkins (
-                user_id TEXT PRIMARY KEY,
-                last_day DATETIME NOT NULL,
-                count INTEGER NOT NULL DEFAULT 0,
-                current_combo INTEGER NOT NULL DEFAULT 0,
-                max_combo INTEGER NOT NULL DEFAULT 0
-            )
-            """,
+    try:
+        os.makedirs(
+            os.path.dirname(config.DATABASE_PATH) or ".",
+            exist_ok=True,
         )
 
-        await db.commit()
+        async with aiosqlite.connect(config.DATABASE_PATH) as db:
+            await execute(db, "PRAGMA journal_mode=WAL")
+            await execute(db, "PRAGMA busy_timeout=5000")
+
+            await execute(
+                db,
+                """
+                CREATE TABLE IF NOT EXISTS checkins (
+                    user_id TEXT PRIMARY KEY,
+                    last_day DATETIME NOT NULL,
+                    count INTEGER NOT NULL DEFAULT 0,
+                    current_combo INTEGER NOT NULL DEFAULT 0,
+                    max_combo INTEGER NOT NULL DEFAULT 0
+                )
+                """,
+            )
+
+            await db.commit()
+
+    except Exception:
+        logger.exception("資料庫初始化失敗")
+        raise
+
+    logger.info("資料庫初始化完成")
 
 
 # ---------------------------------------------------------------------------
@@ -175,9 +187,18 @@ async def init_db() -> None:
 async def get_user(user_id: str) -> CheckinRecord | None:
     """取得指定使用者的簽到資料。"""
 
+    logger.debug("查詢使用者簽到資料：user_id=%s", user_id)
+
     async with aiosqlite.connect(config.DATABASE_PATH) as db:
         db.row_factory = aiosqlite.Row
-        return await fetch_user(db, user_id)
+        record = await fetch_user(db, user_id)
+
+    if record is None:
+        logger.debug("找不到使用者簽到資料：user_id=%s", user_id)
+    else:
+        logger.debug("成功取得使用者簽到資料：user_id=%s", user_id)
+
+    return record
 
 
 async def get_all_users() -> list[CheckinRecord]:
@@ -195,7 +216,11 @@ async def get_all_users() -> list[CheckinRecord]:
         ) as cursor:
             rows: list[aiosqlite.Row] = list(await cursor.fetchall())
 
-    return [parse_checkin_record(row) for row in rows]
+    records = [parse_checkin_record(row) for row in rows]
+
+    logger.debug("已取得所有簽到資料，共 %d 筆", len(records))
+
+    return records
 
 
 # ---------------------------------------------------------------------------
@@ -208,6 +233,7 @@ async def checkin(
 ) -> tuple[CheckinRecord | None, CheckinStatus]:
     """處理使用者簽到。"""
 
+    logger.debug("開始處理簽到：user_id=%s", user_id)
     timezone = ZoneInfo(config.TIMEZONE)
     now = datetime.now(timezone)
     today = get_today()
@@ -234,6 +260,9 @@ async def checkin(
 
                 if last_date == today:
                     await db.rollback()
+
+                    logger.info("使用者重複簽到：user_id=%s", user_id)
+
                     return None, "already"
 
             count, current_combo, max_combo = calculate_checkin(
@@ -271,6 +300,14 @@ async def checkin(
 
             await db.commit()
 
+            logger.info(
+                "簽到成功：user_id=%s, count=%d, current_combo=%d, max_combo=%d",
+                user_id,
+                count,
+                current_combo,
+                max_combo,
+            )
+
             return CheckinRecord(
                 user_id=user_id,
                 last_day=now,
@@ -280,5 +317,6 @@ async def checkin(
             ), "success"
 
         except Exception:
+            logger.exception("簽到處理失敗：user_id=%s", user_id)
             await db.rollback()
             raise

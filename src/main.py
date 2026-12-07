@@ -1,10 +1,28 @@
 import asyncio
+import logging
 
 import discord
 from discord.ext import commands
 
 import config
 import database
+
+# =========================
+# Logging 設定
+# =========================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format=("%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"),
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+
+# 降低第三方套件的日誌雜訊。
+logging.getLogger("discord").setLevel(logging.INFO)
+logging.getLogger("asyncio").setLevel(logging.INFO)
+
+logger = logging.getLogger(__name__)
+
 
 # =========================
 # Discord 設定
@@ -27,13 +45,12 @@ bot = commands.Bot(
 
 @bot.event
 async def on_ready() -> None:
-    print(f"Bot 已啟動：{bot.user}")
-    print(f"簽到頻道：{config.CHECKIN_CHANNEL_ID}")
+    logger.info("Bot 已啟動：%s", bot.user)
+    logger.info("簽到頻道 ID：%s", config.CHECKIN_CHANNEL_ID)
 
 
 @bot.event
 async def on_message(message: discord.Message) -> None:
-
     if message.author.bot:
         return
 
@@ -41,6 +58,11 @@ async def on_message(message: discord.Message) -> None:
         message.channel.id == config.CHECKIN_CHANNEL_ID
         and message.content == config.CHECKIN_MESSAGE
     ):
+        logger.debug(
+            "收到簽到訊息：user_id=%s",
+            message.author.id,
+        )
+
         record, status = await database.checkin(str(message.author.id))
 
         if status == "already":
@@ -72,7 +94,6 @@ async def checkin_stats(
     ctx: commands.Context[commands.Bot],
     member: discord.Member | None = None,
 ) -> None:
-
     if ctx.guild is None:
         return
 
@@ -85,6 +106,12 @@ async def checkin_stats(
         target = ctx.author
     else:
         return
+
+    logger.debug(
+        "查詢簽到統計：target_id=%s, requester_id=%s",
+        target.id,
+        ctx.author.id,
+    )
 
     record = await database.get_user(str(target.id))
 
@@ -135,14 +162,24 @@ async def checkin_stats(
 
 
 async def start_bot() -> None:
+    logger.info("正在初始化資料庫...")
     await database.init_db()
 
-    async with bot:
-        await bot.start(config.TOKEN)
+    logger.info("正在連線至 Discord...")
+
+    try:
+        async with bot:
+            # pyrefly: ignore[bad-argument-type]
+            await bot.start(config.TOKEN)
+    finally:
+        logger.info("Bot 已關閉。")
 
 
 def main() -> None:
-    asyncio.run(start_bot())
+    try:
+        asyncio.run(start_bot())
+    except KeyboardInterrupt:
+        logger.info("收到中斷訊號，正在結束程式。")
 
 
 if __name__ == "__main__":
