@@ -2,6 +2,7 @@ import asyncio
 import logging
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 import config
@@ -13,11 +14,10 @@ import database
 
 logging.basicConfig(
     level=logging.INFO,
-    format=("%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"),
+    format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 
-# 降低第三方套件的日誌雜訊。
 logging.getLogger("discord").setLevel(logging.INFO)
 logging.getLogger("asyncio").setLevel(logging.INFO)
 
@@ -32,7 +32,17 @@ intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 
-bot = commands.Bot(
+
+class CheckinBot(commands.Bot):
+    async def setup_hook(self) -> None:
+        """初始化 Bot，並同步 Slash Commands。"""
+        await super().setup_hook()
+
+        synced = await self.tree.sync()
+        logger.info("已同步 %d 個 Slash Commands。", len(synced))
+
+
+bot = CheckinBot(
     command_prefix="!",
     intents=intents,
 )
@@ -63,60 +73,56 @@ async def on_message(message: discord.Message) -> None:
             message.author.id,
         )
 
-        record, status = await database.checkin(str(message.author.id))
+        _, status = await database.checkin(str(message.author.id))
 
         if status == "already":
-            _ = await message.reply(
-                "你今天已經簽到過了！明天再來吧。",
-                mention_author=False,
-            )
+            _ = await message.add_reaction("❌")
             return
 
-        if record is not None:
-            _ = await message.reply(
-                f"🎉 {message.author.mention} 簽到成功！\n"
-                + f"📊 累計簽到：{record.count} 次\n"
-                + f"🔥 目前 Combo：{record.current_combo} 天\n"
-                + f"🏆 最高 Combo：{record.max_combo} 天",
-                mention_author=False,
-            )
+        _ = await message.add_reaction("✅")
 
     await bot.process_commands(message)
 
 
 # =========================
-# Commands
+# Slash Commands
 # =========================
 
 
-@bot.command(name="簽到統計")
+@bot.tree.command(
+    name="簽到統計",
+    description="查詢自己或其他成員的簽到統計。",
+)
+@app_commands.describe(
+    member="想查詢的成員，留空則查詢自己。",
+)
+@app_commands.guild_only()
 async def checkin_stats(
-    ctx: commands.Context[commands.Bot],
+    interaction: discord.Interaction,
     member: discord.Member | None = None,
 ) -> None:
-    if ctx.guild is None:
+    if interaction.channel_id != config.CHECKIN_CHANNEL_ID:
+        await interaction.response.send_message(
+            "此指令只能在簽到頻道使用。",
+            ephemeral=True,
+        )
         return
 
-    if ctx.channel.id != config.CHECKIN_CHANNEL_ID:
-        return
-
-    if member is not None:
-        target = member
-    elif isinstance(ctx.author, discord.Member):
-        target = ctx.author
-    else:
-        return
+    target = member or interaction.user
 
     logger.debug(
         "查詢簽到統計：target_id=%s, requester_id=%s",
         target.id,
-        ctx.author.id,
+        interaction.user.id,
     )
 
     record = await database.get_user(str(target.id))
 
     if record is None:
-        _ = await ctx.reply("這位成員還沒有簽到紀錄。")
+        await interaction.response.send_message(
+            "這位成員還沒有簽到紀錄。",
+            ephemeral=True,
+        )
         return
 
     embed = discord.Embed(
@@ -153,7 +159,10 @@ async def checkin_stats(
         inline=False,
     )
 
-    _ = await ctx.reply(embed=embed)
+    await interaction.response.send_message(
+        embed=embed,
+        ephemeral=True,
+    )
 
 
 # =========================
@@ -165,11 +174,14 @@ async def start_bot() -> None:
     logger.info("正在初始化資料庫...")
     await database.init_db()
 
+    if not config.TOKEN:
+        logger.error("TOKEN 未設定")
+        return
+
     logger.info("正在連線至 Discord...")
 
     try:
         async with bot:
-            # pyrefly: ignore[bad-argument-type]
             await bot.start(config.TOKEN)
     finally:
         logger.info("Bot 已關閉。")
