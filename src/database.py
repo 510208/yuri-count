@@ -137,6 +137,34 @@ def calculate_checkin(
     return count, current_combo, max_combo
 
 
+def get_active_combo(
+    record: CheckinRecord,
+    today: date | None = None,
+) -> int:
+    """取得目前仍有效的連續天數。
+
+    資料庫裡的 current_combo 只在簽到時更新，
+    昨天和今天都沒簽到的話，Combo 其實已經中斷，視為 0。
+    """
+
+    if today is None:
+        today = get_today()
+
+    if get_checkin_day(record.last_day) >= today - timedelta(days=1):
+        return record.current_combo
+
+    return 0
+
+
+def get_checkin_day(moment: datetime) -> date:
+    """取得某個時間點所屬的簽到日期（依照每日重置時間）。"""
+
+    return (
+        moment.astimezone(ZoneInfo(config.TIMEZONE))
+        - timedelta(hours=config.RESET_HOUR)
+    ).date()
+
+
 # ---------------------------------------------------------------------------
 # Database initialization
 # ---------------------------------------------------------------------------
