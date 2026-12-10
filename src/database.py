@@ -150,15 +150,19 @@ def get_active_combo(
     if today is None:
         today = get_today()
 
-    last_date = (
-        record.last_day.astimezone(ZoneInfo(config.TIMEZONE))
-        - timedelta(hours=config.RESET_HOUR)
-    ).date()
-
-    if last_date >= today - timedelta(days=1):
+    if get_checkin_day(record.last_day) >= today - timedelta(days=1):
         return record.current_combo
 
     return 0
+
+
+def get_checkin_day(moment: datetime) -> date:
+    """取得某個時間點所屬的簽到日期（依照每日重置時間）。"""
+
+    return (
+        moment.astimezone(ZoneInfo(config.TIMEZONE))
+        - timedelta(hours=config.RESET_HOUR)
+    ).date()
 
 
 # ---------------------------------------------------------------------------
