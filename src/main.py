@@ -143,7 +143,7 @@ async def checkin_stats(
 
     embed.add_field(
         name="目前 Combo",
-        value=f"{record.current_combo} 天",
+        value=f"{database.get_active_combo(record)} 天",
         inline=True,
     )
 
