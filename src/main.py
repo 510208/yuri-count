@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 
 import discord
@@ -84,9 +85,80 @@ async def on_message(message: discord.Message) -> None:
     await bot.process_commands(message)
 
 
+def is_delete_emoji(emoji: discord.PartialEmoji) -> bool:
+    """判斷是否為刪除表情（忽略 U+FE0F 變體選擇符，Discord 有時會省略它）。"""
+
+    return str(emoji).replace("\ufe0f", "") == config.DELETE_EMOJI.replace("\ufe0f", "")
+
+
+@bot.event
+async def on_raw_reaction_add(payload: discord.RawReactionActionEvent) -> None:
+    """下指令的人按刪除表情時，刪掉 Bot 的公開回覆。
+
+    用 raw 事件，Bot 重開後對舊訊息按也有效。
+    """
+
+    if bot.user is None or payload.user_id == bot.user.id:
+        return
+
+    if payload.channel_id != config.CHECKIN_CHANNEL_ID:
+        return
+
+    if not is_delete_emoji(payload.emoji):
+        return
+
+    if payload.message_author_id is not None and payload.message_author_id != bot.user.id:
+        return
+
+    channel = bot.get_partial_messageable(payload.channel_id)
+
+    try:
+        message = await channel.fetch_message(payload.message_id)
+    except discord.HTTPException:
+        logger.warning("找不到要刪除的訊息：message_id=%s", payload.message_id)
+        return
+
+    metadata = message.interaction_metadata
+
+    # 只處理 Bot 回覆 Slash Command 的訊息
+    if message.author.id != bot.user.id or metadata is None:
+        return
+
+    if metadata.user.id != payload.user_id:
+        # 不是下指令的人：把他的表情拿掉（Bot 沒有「管理訊息」權限就算了）
+        with contextlib.suppress(discord.HTTPException):
+            await message.remove_reaction(payload.emoji, discord.Object(id=payload.user_id))
+        return
+
+    with contextlib.suppress(discord.NotFound):
+        await message.delete()
+
+    logger.debug(
+        "已刪除公開回覆：message_id=%s, user_id=%s",
+        payload.message_id,
+        payload.user_id,
+    )
+
+
 # =========================
 # Slash Commands
 # =========================
+
+
+async def send_public_embed(
+    interaction: discord.Interaction,
+    embed: discord.Embed,
+) -> None:
+    """公開送出 Embed，並加上刪除表情，讓下指令的人可以自己刪掉。"""
+
+    await interaction.response.send_message(embed=embed)
+
+    message = await interaction.original_response()
+
+    try:
+        await message.add_reaction(config.DELETE_EMOJI)
+    except discord.HTTPException:
+        logger.warning("無法加上刪除表情：message_id=%s", message.id)
 
 
 @bot.tree.command(
@@ -159,10 +231,7 @@ async def checkin_stats(
         inline=False,
     )
 
-    await interaction.response.send_message(
-        embed=embed,
-        ephemeral=True,
-    )
+    await send_public_embed(interaction, embed)
 
 
 # =========================

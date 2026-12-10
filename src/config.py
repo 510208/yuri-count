@@ -13,3 +13,6 @@ RESET_HOUR = 1
 TIMEZONE = "Asia/Taipei"
 
 DATABASE_PATH = "data/checkin.db"
+
+# 公開回覆底下的刪除表情，只有下指令的人按了才會刪除
+DELETE_EMOJI = "🗑️"
